@@ -2,6 +2,7 @@
 
 import logging
 import os
+import random
 import re
 import time
 import urllib.parse
@@ -16,7 +17,7 @@ from lazr.restfulclient.errors import NotFound
 from ubuntu_cloud_image_changelog.models import Change
 
 
-def retry(_func=None, *, num_attempts: int = 5):
+def retry(_func=None, *, num_attempts: int = 5, base_delay: float = 2.0, max_delay: float = 60.0):
     def retry_inner(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
@@ -26,7 +27,11 @@ def retry(_func=None, *, num_attempts: int = 5):
                     return func(*args, **kwargs)
                 except Exception as e:
                     last_exception = e
-                time.sleep(attempt)
+                if attempt < num_attempts - 1:
+                    # exponential backoff with jitter; transient errors such as 421 from
+                    # load-balanced backends often last longer than a few seconds
+                    delay = min(max_delay, base_delay * 2**attempt)
+                    time.sleep(delay + random.uniform(0, delay / 4))
             raise last_exception
 
         return wrapper
