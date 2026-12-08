@@ -3,15 +3,17 @@
 import logging
 import os
 import re
+import ssl
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from functools import wraps
 from typing import List, Optional, Set
 
 import click
 from debian.changelog import ChangeBlock, Changelog
 from debian.debian_support import Version
-from lazr.restfulclient.errors import NotFound
 
 from ubuntu_cloud_image_changelog.models import Change
 
@@ -151,20 +153,27 @@ def _get_cve_url(cve_number):
 
 
 @retry
-def _get_cve_details(cve, launchpad):
+def _get_cve_details(cve, launchpad=None):
     # download the cve details and parse so we can get the CVE description and the CVE priority
     cve_details_lines = []
     possible_cve_detail_locations = ["active", "retired", "ignored"]
+    # git.launchpad.net rejects HTTPS connections that do not advertise ALPN,
+    # and Python < 3.10 does not set ALPN protocols on SSLContext by default.
+    ssl_context = ssl.create_default_context()
+    ssl_context.set_alpn_protocols(["http/1.1"])
     for possible_cve_detail_location in possible_cve_detail_locations:
         try:
             cve_details_url = "https://git.launchpad.net/ubuntu-cve-tracker/plain/{}/{}".format(
                 possible_cve_detail_location, cve
             )
-            cve_details_resp = launchpad._browser.get(cve_details_url).decode("utf-8")
+            with urllib.request.urlopen(cve_details_url, context=ssl_context, timeout=30) as resp:
+                cve_details_resp = resp.read().decode("utf-8")
             cve_details_lines = iter(cve_details_resp.splitlines())
             return cve_details_lines
-        except NotFound:
-            pass  # Keep trying until we find the cve details
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue  # Keep trying until we find the cve details
+            raise
     return cve_details_lines
 
 
